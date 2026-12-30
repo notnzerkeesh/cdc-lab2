@@ -1,9 +1,45 @@
-# Notes
+# Lab 2: Logical Clocks
 
-Team: Your Name, Partner Name
+**Student:** Kudaybergen Nazerke
 
-**How to run my image:**
+**Group:** IT-2404
 
-**One design decision and why:**
+**Mode:** Solo
 
-**One bug I had, how I found it, and a link to the commit that fixed it:**
+## How to run my image
+
+Use the full commit SHA of the submitted version:
+
+docker pull ghcr.io/notnzerkeesh/cdc-lab2:<commit-sha>
+
+To run the local test suite:
+
+./test.sh
+
+## One design decision and why
+
+The system uses a separate FIFO queue and background
+worker for each peer. This allows nodes to respond
+immediately and retry failed requests during network
+partitions. Unique message IDs prevent duplicate
+delivery. Vector clocks detect concurrent versions,
+while a separate dependency counter ensures causal
+message delivery.
+
+## One bug I had, how I found it, and the fix
+
+The initial Part 1 tests failed with HTTP 404 because
+the POST /say endpoint was not implemented.
+After implementing message delivery and Lamport clocks,
+all three Part 1 tests passed.
+
+Fix:
+https://github.com/notnzerkeesh/cdc-lab2/commit/1add7d7
+
+## Test results
+
+All 14 local tests passed in 15.87 seconds,
+including the optional Chandy-Lamport snapshot.
+
+AI assistance was used for implementation guidance,
+explanations and troubleshooting.
