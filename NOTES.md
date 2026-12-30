@@ -43,3 +43,17 @@ including the optional Chandy-Lamport snapshot.
 
 AI assistance was used for implementation guidance,
 explanations and troubleshooting.
+
+## Team Contributions
+
+### Yerbol Saida
+
+- Set up the local development environment using WSL and Docker.
+- Verified Part 4 (Replicated Store) and Part 5 (Chaos Testing).
+- Ran baseline testing: all 14 original tests passed in 45.98 seconds.
+- Added a new snapshot immutability test in
+  tests/test_part6_snapshot_extra.py.
+- Verified that a completed snapshot remains unchanged
+  after subsequent money transfers.
+- Ran regression testing: all 15 tests passed in 48.35 seconds.
+- Verified the existing GitHub Actions test and publish jobs.
