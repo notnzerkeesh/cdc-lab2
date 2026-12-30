@@ -16,6 +16,8 @@ messages = []
 received_ids = set()
 seen = {}
 pending = {}
+store = {}
+write_counters = {}
 lock = threading.RLock()
 
 outboxes = {peer: queue.Queue() for peer in PEERS}
@@ -28,7 +30,7 @@ def sender(peer):
         while True:
             try:
                 req = urllib.request.Request(
-                    f"http://{peer}/receive",
+                    f"http://{peer}/{message.get('kind', 'receive')}",
                     data=json.dumps(message).encode(),
                     headers={"Content-Type": "application/json"},
                     method="POST"
@@ -87,6 +89,32 @@ def drain_pending():
             break
 
 
+
+def clock_leq(x, y):
+    return all(
+        count <= y.get(node, 0)
+        for node, count in x.items()
+    )
+
+
+def merge_version(key, version):
+    versions = store.get(key, [])
+
+    if any(
+        clock_leq(version["vc"], old["vc"])
+        for old in versions
+    ):
+        return
+
+    versions = [
+        old for old in versions
+        if not clock_leq(old["vc"], version["vc"])
+    ]
+
+    versions.append(version)
+    store[key] = versions
+
+
 class Handler(BaseHTTPRequestHandler):
 
     def reply(self, status, body):
@@ -104,6 +132,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             return self.reply(200, {"node": NODE_ID})
+
+        if self.path.startswith("/kv/"):
+            key = self.path[4:]
+
+            with lock:
+                versions = list(store.get(key, []))
+
+            return self.reply(200, {"versions": versions})
 
         if self.path == "/log":
             with lock:
@@ -140,6 +176,14 @@ class Handler(BaseHTTPRequestHandler):
 
             return self.reply(200, {"ok": True})
 
+        if self.path == "/replicate":
+            data = self.body()
+
+            with lock:
+                merge_version(data["key"], data["version"])
+
+            return self.reply(200, {"ok": True})
+
         if self.path == "/receive":
             message = self.body()
 
@@ -155,7 +199,40 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {"error": "not implemented"})
 
     def do_PUT(self):
-        self.reply(404, {"error": "not implemented"})
+        if not self.path.startswith("/kv/"):
+            return self.reply(404, {"error": "not implemented"})
+
+        key = self.path[4:]
+        data = self.body()
+
+        with lock:
+            context = dict(data.get("context", {}))
+
+            counter = max(
+                write_counters.get(key, 0),
+                context.get(NODE_ID, 0)
+            ) + 1
+
+            write_counters[key] = counter
+            context[NODE_ID] = counter
+
+            version = {
+                "value": data["value"],
+                "vc": context
+            }
+
+            merge_version(key, version)
+
+            packet = {
+                "kind": "replicate",
+                "key": key,
+                "version": version
+            }
+
+            for peer in PEERS:
+                outboxes[peer].put(packet)
+
+        return self.reply(200, {"ok": True})
 
     def log_message(self, *args):
         pass
