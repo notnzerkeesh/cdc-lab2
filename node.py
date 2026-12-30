@@ -14,6 +14,8 @@ lamport = 0
 vc = {NODE_ID: 0}
 messages = []
 received_ids = set()
+seen = {}
+pending = {}
 lock = threading.RLock()
 
 outboxes = {peer: queue.Queue() for peer in PEERS}
@@ -46,6 +48,43 @@ for peer in PEERS:
         args=(peer,),
         daemon=True
     ).start()
+
+
+
+def deliver(message):
+    global lamport
+
+    lamport = max(lamport, message["lamport"]) + 1
+
+    for node, count in message["vc"].items():
+        vc[node] = max(vc.get(node, 0), count)
+
+    vc[NODE_ID] = vc.get(NODE_ID, 0) + 1
+
+    messages.append(message)
+    received_ids.add(message["id"])
+
+    source = message["from"]
+    seen[source] = seen.get(source, 0) + 1
+
+
+def drain_pending():
+    while True:
+        progress = False
+
+        for mid, message in list(pending.items()):
+            ready = all(
+                seen.get(node, 0) >= count
+                for node, count in message["seen"].items()
+            )
+
+            if ready:
+                del pending[mid]
+                deliver(message)
+                progress = True
+
+        if not progress:
+            break
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -88,11 +127,13 @@ class Handler(BaseHTTPRequestHandler):
                     "text": data["text"],
                     "from": NODE_ID,
                     "lamport": lamport,
-                    "vc": dict(vc)
+                    "vc": dict(vc),
+                    "seen": dict(seen)
                 }
 
                 messages.append(message)
                 received_ids.add(message["id"])
+                seen[NODE_ID] = seen.get(NODE_ID, 0) + 1
 
                 for peer in PEERS:
                     outboxes[peer].put(message)
@@ -103,17 +144,11 @@ class Handler(BaseHTTPRequestHandler):
             message = self.body()
 
             with lock:
-                if message["id"] not in received_ids:
-                    lamport = max(
-                        lamport, message["lamport"]
-                    ) + 1
+                mid = message["id"]
 
-                    for node, count in message["vc"].items():
-                        vc[node] = max(vc.get(node, 0), count)
-                    vc[NODE_ID] = vc.get(NODE_ID, 0) + 1
-
-                    messages.append(message)
-                    received_ids.add(message["id"])
+                if mid not in received_ids and mid not in pending:
+                    pending[mid] = message
+                    drain_pending()
 
             return self.reply(200, {"ok": True})
 
