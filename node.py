@@ -18,6 +18,12 @@ seen = {}
 pending = {}
 store = {}
 write_counters = {}
+balance = 1000
+snapshots = {}
+bank_received = set()
+peer_by_name = {
+    peer.split(":")[0]: peer for peer in PEERS
+}
 lock = threading.RLock()
 
 outboxes = {peer: queue.Queue() for peer in PEERS}
@@ -115,6 +121,39 @@ def merge_version(key, version):
     store[key] = versions
 
 
+
+def start_snapshot(sid):
+    if sid in snapshots:
+        return
+
+    snapshots[sid] = {
+        "balance": balance,
+        "in_flight": {
+            name: [] for name in peer_by_name
+        },
+        "closed": set()
+    }
+
+    marker = {
+        "kind": "marker",
+        "id": sid,
+        "from": NODE_ID
+    }
+
+    for peer in PEERS:
+        outboxes[peer].put(marker)
+
+
+def snapshot_result(sid):
+    snap = snapshots[sid]
+
+    return {
+        "balance": snap["balance"],
+        "in_flight": snap["in_flight"],
+        "done": len(snap["closed"]) == len(PEERS)
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
 
     def reply(self, status, body):
@@ -130,6 +169,19 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(size) or "{}")
 
     def do_GET(self):
+        if self.path == "/balance":
+            with lock:
+                return self.reply(200, {"balance": balance})
+
+        if self.path.startswith("/snapshot/"):
+            sid = self.path.split("/")[-1]
+
+            with lock:
+                if sid not in snapshots:
+                    return self.reply(404, {"error": "unknown snapshot"})
+
+                return self.reply(200, snapshot_result(sid))
+
         if self.path == "/health":
             return self.reply(200, {"node": NODE_ID})
 
@@ -149,7 +201,66 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {"error": "not implemented"})
 
     def do_POST(self):
-        global lamport
+        global lamport, balance
+
+        if self.path == "/transfer":
+            data = self.body()
+            target = data["to"]
+            amount = int(data["amount"])
+
+            with lock:
+                if target not in peer_by_name or amount <= 0:
+                    return self.reply(400, {"error": "invalid transfer"})
+
+                if amount > balance:
+                    return self.reply(400, {"error": "insufficient funds"})
+
+                balance -= amount
+
+                packet = {
+                    "kind": "money",
+                    "id": str(uuid.uuid4()),
+                    "from": NODE_ID,
+                    "amount": amount
+                }
+
+                outboxes[peer_by_name[target]].put(packet)
+
+            return self.reply(200, {"ok": True})
+
+        if self.path == "/money":
+            data = self.body()
+
+            with lock:
+                if data["id"] not in bank_received:
+                    bank_received.add(data["id"])
+                    balance += data["amount"]
+
+                    for snap in snapshots.values():
+                        if data["from"] not in snap["closed"]:
+                            snap["in_flight"][data["from"]].append(
+                                data["amount"]
+                            )
+
+            return self.reply(200, {"ok": True})
+
+        if self.path == "/snapshot":
+            with lock:
+                sid = str(uuid.uuid4())
+                start_snapshot(sid)
+
+            return self.reply(200, {"id": sid})
+
+        if self.path == "/marker":
+            data = self.body()
+
+            with lock:
+                sid = data["id"]
+                start_snapshot(sid)
+                snapshots[sid]["closed"].add(data["from"])
+
+            return self.reply(200, {"ok": True})
+
 
         if self.path == "/say":
             data = self.body()
