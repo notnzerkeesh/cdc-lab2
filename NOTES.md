@@ -1,10 +1,10 @@
 # Lab 2: Logical Clocks
 
-**Student:** Kudaybergen Nazerke
+**Students:** Kudaybergen Nazerke and Yerbol Saida
 
 **Group:** IT-2404
 
-**Mode:** Solo
+**Mode:** Pair
 
 ## How to run my image
 
